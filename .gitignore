@@ -1,0 +1,8 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+# The offline speech model is downloaded at build time (see scripts/fetch-model.sh)
+app/src/main/assets/model-en-us/
