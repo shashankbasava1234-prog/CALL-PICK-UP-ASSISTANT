@@ -47,9 +47,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-    androidResources {
-        // Keep the speech model files uncompressed-friendly and never strip them.
-        noCompress += listOf("mdl", "fst", "int", "conf", "mat")
+    packaging {
+        // Compress native libraries to keep the download smaller (they are unpacked on install).
+        jniLibs.useLegacyPackaging = true
     }
 }
 
