@@ -48,6 +48,33 @@
             android:textSize="15sp" />
 
         <LinearLayout
+            android:id="@+id/endCallBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <ImageButton
+                android:id="@+id/endCallButton"
+                android:layout_width="88dp"
+                android:layout_height="88dp"
+                android:background="@drawable/end_call_button"
+                android:contentDescription="End call"
+                android:src="@drawable/ic_call_end" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="End call"
+                android:textColor="#D32F2F"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
@@ -115,10 +142,27 @@
                 android:textStyle="bold" />
 
             <Switch
-                android:id="@+id/switchMuteRing"
+                android:id="@+id/switchVoiceEnd"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
+                android:minHeight="48dp"
+                android:text="Say &quot;end call&quot; to hang up"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/voiceEndHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="6dp"
+                android:text="Needs: accessibility (Android's rule for using the mic during a call)"
+                android:textColor="#777777"
+                android:textSize="12sp" />
+
+            <Switch
+                android:id="@+id/switchMuteRing"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
                 android:minHeight="48dp"
                 android:text="Mute ringtone while announcing"
                 android:textSize="16sp" />

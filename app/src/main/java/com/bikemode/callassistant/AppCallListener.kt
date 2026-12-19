@@ -21,16 +21,22 @@ class AppCallListener : NotificationListenerService() {
         if (sbn.packageName !in WHATSAPP_PACKAGES) return
         val service = BikeModeService.instance ?: return
         if (!Prefs.whatsappEnabled(this)) return
+        val n = sbn.notification
 
-        val key = "wa:" + sbn.key
-        val buttons = findCallButtons(sbn.notification)
+        val buttons = findCallButtons(n)
         if (buttons == null) {
-            // Same notification but no Answer button any more: the call was answered or ended.
-            service.onCallGone(key)
+            // An answered WhatsApp call shows a "Hang up" button instead of "Answer".
+            val hangUp = findAction(n, HANG_UP_WORDS)
+            if (hangUp != null) {
+                callKeys += sbn.key
+                val context = applicationContext
+                service.onCallOngoing(KEY) { fire(context, hangUp) }
+            }
             return
         }
+        callKeys += sbn.key
 
-        val extras = sbn.notification.extras
+        val extras = n.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         val caller = when {
@@ -43,7 +49,7 @@ class AppCallListener : NotificationListenerService() {
 
         service.onIncomingCall(
             BikeModeService.IncomingCall(
-                key = key,
+                key = KEY,
                 announcement = "$kind from $caller",
                 answer = { fire(context, buttons.first) },
                 reject = { buttons.second?.let { fire(context, it) } ?: false },
@@ -53,8 +59,16 @@ class AppCallListener : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         if (sbn.packageName !in WHATSAPP_PACKAGES) return
-        BikeModeService.instance?.onCallGone("wa:" + sbn.key)
+        if (!callKeys.remove(sbn.key)) return
+        // Another call notification (e.g. ringing -> ongoing) may still be showing.
+        if (callKeys.isEmpty()) BikeModeService.instance?.onCallGone(KEY)
     }
+
+    private fun findAction(n: Notification, words: List<String>): PendingIntent? =
+        n.actions?.firstOrNull { a ->
+            val t = a.title?.toString()?.lowercase() ?: ""
+            words.any { t.contains(it) }
+        }?.actionIntent
 
     /** Returns (answer, decline) if this looks like a ringing call notification, else null. */
     private fun findCallButtons(n: Notification): Pair<PendingIntent, PendingIntent?>? {
@@ -85,6 +99,9 @@ class AppCallListener : NotificationListenerService() {
 
     companion object {
         private const val TAG = "AppCallListener"
+        private const val KEY = "whatsapp"
+        private val HANG_UP_WORDS = listOf("hang up", "end call", "end", "leave")
+        private val callKeys = java.util.Collections.synchronizedSet(HashSet<String>())
         val WHATSAPP_PACKAGES = setOf("com.whatsapp", "com.whatsapp.w4b")
         private val ANSWER_WORDS = listOf("answer", "accept", "pick up", "receive")
         private val DECLINE_WORDS = listOf("decline", "reject", "dismiss", "ignore")

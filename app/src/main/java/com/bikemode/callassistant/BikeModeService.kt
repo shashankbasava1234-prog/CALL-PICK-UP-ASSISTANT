@@ -40,12 +40,19 @@ class BikeModeService : Service() {
         val cancelled = AtomicBoolean(false)
     }
 
+    /** A call that is in progress (answered). [end] hangs it up. */
+    class OngoingCall(val key: String, @Volatile var end: () -> Boolean) {
+        val ended = AtomicBoolean(false)
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private lateinit var executor: ExecutorService
+    private lateinit var inCallExecutor: ExecutorService
     private lateinit var voice: VoiceEngine
     private lateinit var am: AudioManager
 
     private var activeCall: IncomingCall? = null      // main thread only
+    private var ongoingCall: OngoingCall? = null      // main thread only
     private var btConnected = false
     private var phoneRingHandled = false
     private var phoneReceiverRegistered = false
@@ -69,8 +76,10 @@ class BikeModeService : Service() {
         instance = this
         am = getSystemService(AudioManager::class.java)
         executor = Executors.newSingleThreadExecutor()
+        inCallExecutor = Executors.newSingleThreadExecutor()
         voice = VoiceEngine(this)
-        executor.execute { voice.loadModel() } // unpack the model now so the first call is fast
+        // Unpack the model and build the recognisers now so the first call is fast.
+        executor.execute { voice.prepare(VoiceEngine.ANSWER_OR_REJECT, VoiceEngine.END_CALL) }
         btConnected = AudioRoutes.isBluetoothAudioConnected(am)
         am.registerAudioDeviceCallback(deviceCallback, main)
         refreshSources()
@@ -79,6 +88,10 @@ class BikeModeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_END_CALL) {
+            endCurrentCall()
             return START_NOT_STICKY
         }
         updateNotification()
@@ -91,9 +104,15 @@ class BikeModeService : Service() {
             am.unregisterAudioDeviceCallback(deviceCallback)
             if (phoneReceiverRegistered) unregisterReceiver(phoneReceiver)
             activeCall?.cancelled?.set(true)
+            ongoingCall?.ended?.set(true)
             main.removeCallbacksAndMessages(null)
-            executor.execute { voice.shutdown() }
+            inCallExecutor.shutdown()
+            executor.execute {
+                inCallExecutor.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS)
+                voice.shutdown()
+            }
             executor.shutdown()
+            notifyUi()
         }
         super.onDestroy()
     }
@@ -125,14 +144,59 @@ class BikeModeService : Service() {
         }
     }
 
-    /** The call stopped ringing (answered on the phone, hung up, missed). */
+    /** The call is over (hung up, missed, rejected). */
     fun onCallGone(key: String) {
         main.post {
-            val c = activeCall
-            if (c != null && c.key == key) {
-                c.cancelled.set(true)
-                activeCall = null
+            activeCall?.takeIf { it.key == key }?.let { it.cancelled.set(true); activeCall = null }
+            ongoingCall?.takeIf { it.key == key }?.let { it.ended.set(true); ongoingCall = null }
+            updateNotification()
+            notifyUi()
+        }
+    }
+
+    /** The call was answered (by voice or on the phone) and is now in progress. */
+    fun onCallOngoing(key: String, end: () -> Boolean) {
+        main.post {
+            // Stop announcing: the call is already answered.
+            activeCall?.takeIf { it.key == key }?.let { it.cancelled.set(true); activeCall = null }
+            val existing = ongoingCall
+            if (existing != null && existing.key == key) {
+                existing.end = end
+                return@post
             }
+            val call = OngoingCall(key, end)
+            ongoingCall = call
+            updateNotification()
+            notifyUi()
+            if (btConnected && Prefs.voiceEndCall(this) && VoiceAccessService.isEnabled(this)) {
+                inCallExecutor.execute { listenForEndCall(call) }
+            }
+        }
+    }
+
+    val hasOngoingCall: Boolean get() = ongoingCall != null
+
+    /** Hangs up the call in progress (notification button, app button, or voice). */
+    fun endCurrentCall() {
+        main.post {
+            val call = ongoingCall ?: return@post
+            executor.execute { call.end() }
+        }
+    }
+
+    private fun listenForEndCall(call: OngoingCall) {
+        Thread.sleep(1500) // let the call audio settle
+        while (!call.ended.get() && instance === this) {
+            val started = System.currentTimeMillis()
+            val command = voice.listen(
+                VoiceEngine.END_CALL, 20_000, usePartials = false, isCancelled = { call.ended.get() },
+            )
+            if (command == Command.END_CALL && !call.ended.get()) {
+                call.end()
+                return
+            }
+            // If the microphone could not be opened, don't spin.
+            if (System.currentTimeMillis() - started < 1000) Thread.sleep(3000)
         }
     }
 
@@ -147,15 +211,19 @@ class BikeModeService : Service() {
             for (attempt in 0 until 2) {
                 if (cancelled()) return
                 val text = if (attempt == 0) {
-                    "${call.announcement}. ${call.announcement}. Say receive, or reject."
+                    "${call.announcement}. ${call.announcement}. After the beep, say receive, or reject."
                 } else {
-                    "Sorry, I didn't catch that. ${call.announcement}. Say receive, or reject."
+                    "Sorry. After the beep, say receive, or reject."
                 }
                 voice.speak(text, cancelled)
                 if (cancelled()) return
-                AudioRoutes.startHeadsetMic(am)
+                val headsetMic = AudioRoutes.startHeadsetMic(am)
                 val command = try {
-                    voice.listen(LISTEN_MS, cancelled)
+                    voice.listen(
+                        VoiceEngine.ANSWER_OR_REJECT, LISTEN_MS,
+                        isCancelled = cancelled,
+                        onListening = { voice.beep(headsetMic) },
+                    )
                 } finally {
                     AudioRoutes.stopHeadsetMic(am)
                 }
@@ -171,7 +239,7 @@ class BikeModeService : Service() {
                         voice.speak("Call rejected.")
                         return
                     }
-                    null -> Unit
+                    else -> Unit
                 }
             }
         } catch (e: Exception) {
@@ -216,6 +284,11 @@ class BikeModeService : Service() {
                         main.postDelayed(phoneFallback, 1500)
                     }
                 }
+                TelephonyManager.EXTRA_STATE_OFFHOOK -> {
+                    main.removeCallbacks(phoneFallback)
+                    phoneRingHandled = false
+                    onCallOngoing(PHONE_KEY) { PhoneCalls.reject(this@BikeModeService) }
+                }
                 else -> {
                     main.removeCallbacks(phoneFallback)
                     phoneRingHandled = false
@@ -248,7 +321,7 @@ class BikeModeService : Service() {
     // ---------------------------------------------------------------- earphones
 
     private val autoOffCheck = Runnable {
-        if (!AudioRoutes.isBluetoothAudioConnected(am) && activeCall == null && isPhoneIdle() &&
+        if (!AudioRoutes.isBluetoothAudioConnected(am) && activeCall == null && ongoingCall == null && isPhoneIdle() &&
             Prefs.autoOff(this)
         ) {
             notifyAutoOff()
@@ -306,14 +379,20 @@ class BikeModeService : Service() {
         val stop = PendingIntent.getService(
             this, 1, Intent(this, BikeModeService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE
         )
-        return Notification.Builder(this, CHANNEL_ID)
+        val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Bike mode is on")
+            .setContentTitle(if (ongoingCall != null) "On a call · say \"end call\" to hang up" else "Bike mode is on")
             .setContentText("$sources · $ear")
             .setContentIntent(open)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Turn off", stop).build())
-            .build()
+        if (ongoingCall != null) {
+            val endCall = PendingIntent.getService(
+                this, 2, Intent(this, BikeModeService::class.java).setAction(ACTION_END_CALL), PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(Notification.Action.Builder(null, "End call", endCall).build())
+        }
+        builder.addAction(Notification.Action.Builder(null, "Turn off bike mode", stop).build())
+        return builder.build()
     }
 
     private fun updateNotification() {
@@ -342,14 +421,21 @@ class BikeModeService : Service() {
         private const val NOTIF_ID = 1
         private const val NOTIF_AUTO_OFF_ID = 2
         private const val ACTION_STOP = "com.bikemode.callassistant.STOP"
+        private const val ACTION_END_CALL = "com.bikemode.callassistant.END_CALL"
         private const val PHONE_KEY = "phone"
-        private const val LISTEN_MS = 7000L
+        private const val LISTEN_MS = 8000L
 
         @Volatile
         var instance: BikeModeService? = null
             private set
 
         val isRunning get() = instance != null
+
+        /** The open screen sets this to refresh itself when a call starts or ends. */
+        @Volatile
+        var uiListener: (() -> Unit)? = null
+
+        private fun notifyUi() { uiListener?.invoke() }
 
         fun start(c: Context) = c.startForegroundService(Intent(c, BikeModeService::class.java))
         fun stop(c: Context) = c.stopService(Intent(c, BikeModeService::class.java))

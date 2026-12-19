@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Bike Call Assistant</string>
+    <string name="voice_access_label">Bike Call Assistant: end call by voice</string>
+    <string name="voice_access_description">Lets Bike Call Assistant hear you say \"end call\" while you are on a call. Android only allows apps to use the microphone during a call when this is on. It does not read your screen or tap anything.</string>
 </resources>

@@ -36,13 +36,13 @@ object AudioRoutes {
                     it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
                 } ?: return false
                 val ok = am.setCommunicationDevice(dev)
-                if (ok) Thread.sleep(700) // give the headset a moment to open its mic
+                if (ok) Thread.sleep(300) // give the headset a moment to open its mic
                 ok
             } else {
                 if (!am.isBluetoothScoAvailableOffCall) return false
                 am.startBluetoothSco()
                 am.isBluetoothScoOn = true
-                Thread.sleep(1500)
+                Thread.sleep(1000)
                 true
             }
         } catch (e: Exception) {

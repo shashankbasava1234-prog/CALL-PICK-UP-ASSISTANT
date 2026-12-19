@@ -22,4 +22,7 @@ object Prefs {
 
     fun autoOff(c: Context) = sp(c).getBoolean("auto_off", true)
     fun setAutoOff(c: Context, v: Boolean) = sp(c).edit().putBoolean("auto_off", v).apply()
+
+    fun voiceEndCall(c: Context) = sp(c).getBoolean("voice_end_call", false)
+    fun setVoiceEndCall(c: Context, v: Boolean) = sp(c).edit().putBoolean("voice_end_call", v).apply()
 }
