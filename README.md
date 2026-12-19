@@ -12,6 +12,10 @@ https://github.com/shashankbasava1234-prog/call-pick-up-assistant/releases/lates
 - **WhatsApp calls:** reads WhatsApp's incoming-call notification and presses its Answer or Decline button.
 - **Offline voice:** understands only *receive / answer / accept / pick up* and *reject / decline / cut*,
   which makes it more reliable with helmet and wind noise. Uses the earphone microphone when possible.
+- **End call:** say *"end call"* or *"hang up"* during a call (needs the app's accessibility service,
+  because Android only lets accessibility apps use the mic during a call), or tap the red End call button
+  in the app or the notification.
+- A beep tells you when to speak; commands are picked up while you are still speaking.
 - **Auto-off:** bike mode switches itself off a few seconds after your earphones disconnect (can be turned off).
 - Options: mute the ringtone while announcing, only announce saved contacts.
 - **Test voice command** button to check your earphone mic before riding.
